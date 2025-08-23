@@ -1,0 +1,60 @@
+# Root .gitignore for Insyd monorepo (Node/Next.js + Express + Docker)
+
+# Node
+node_modules/
+**/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# TypeScript
+**/*.tsbuildinfo
+
+# Next.js
+.next/
+.vercel/
+out/
+.next-standalone/
+
+# Build artifacts
+build/
+dist/
+coverage/
+.tmp/
+.temp/
+.cache/
+
+# Env files
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+
+# Logs
+logs/
+*.log
+*.log.*
+
+# OS/editor cruft
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# Docker
+**/.docker-cache/
+**/.dockerignore
+
+# Postgres data volume (if mounted locally)
+pgdata/
+
+# Misc
+*.swp
+*.swo
+*.orig
