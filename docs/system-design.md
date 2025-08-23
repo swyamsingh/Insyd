@@ -23,6 +23,11 @@ High-level components and interactions:
      |                                         | (logs today)   |
      |                                         +----------------+
 
+Social events (POC additions):
+- POST /v1/social/follow (A follows B) → notify B ("New follower").
+- POST /v1/content (author creates a post) → fan-out notifications to the author’s followers.
+- POST /v1/content/:id/like (actor likes content) → notify author; relationship classified as following/follower/organic.
+
 Future (dashed):
   Browser  <---- SSE/WebSocket ----  Realtime Gateway  ---->  Backend API
                                         |
