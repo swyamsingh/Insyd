@@ -1,0 +1,137 @@
+openapi: 3.0.3
+info:
+  title: Insyd Notifications API
+  version: 1.0.0
+servers:
+  - url: http://localhost:4000
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        '200':
+          description: OK
+  /v1/notifications:
+    get:
+      summary: List notifications for current user
+      parameters:
+        - in: header
+          name: x-user-id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+        - in: query
+          name: cursor
+          schema:
+            type: string
+            description: created_at|id cursor
+      responses:
+        '200':
+          description: A page of notifications
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Notification'
+                  next_cursor:
+                    type: string
+                    nullable: true
+    post:
+      summary: Create a notification
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateNotification'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notification'
+  /v1/notifications/{id}/read:
+    post:
+      summary: Mark a single notification as read
+      parameters:
+        - in: header
+          name: x-user-id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Marked read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notification'
+  /v1/notifications/read_all:
+    post:
+      summary: Mark all notifications as read for current user
+      parameters:
+        - in: header
+          name: x-user-id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Count updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  updated:
+                    type: integer
+components:
+  schemas:
+    Notification:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        title: { type: string }
+        body: { type: string, nullable: true }
+        type: { type: string, enum: ['system','reminder','message','promo'] }
+        data: { type: object }
+        channel: { type: string, enum: ['in_app','email','sms','push'] }
+        priority: { type: integer, minimum: 1, maximum: 5 }
+        read_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        dedupe_key: { type: string, nullable: true }
+        tenant_id: { type: string, format: uuid, nullable: true }
+    CreateNotification:
+      type: object
+      required: [user_id, title]
+      properties:
+        user_id: { type: string, format: uuid }
+        title: { type: string, maxLength: 200 }
+        body: { type: string, maxLength: 2000 }
+        type: { type: string, enum: ['system','reminder','message','promo'] }
+        data: { type: object }
+        channel: { type: string, enum: ['in_app','email','sms','push'] }
+        priority: { type: integer, minimum: 1, maximum: 5 }
+        dedupe_key: { type: string }
+        tenant_id: { type: string, format: uuid }
