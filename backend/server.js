@@ -5,6 +5,7 @@ const pino = require('pino');
 const pinoHttp = require('pino-http');
 const { Pool } = require('pg');
 const { z } = require('zod');
+// deploy-trigger: 2025-08-23 (no-op change)
 
 // --- config ---
 const PORT = process.env.PORT || 4000;

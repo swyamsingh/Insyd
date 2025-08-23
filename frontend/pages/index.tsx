@@ -1,4 +1,4 @@
-import NotificationsBell from '../components/NotificationsBell';
+import NotificationsBell from '../components/NotificationsBell'; // deploy-trigger: 2025-08-23
 import NotificationsList from '../components/NotificationsList';
 import { useState } from 'react';
 import { apiFetch } from '../lib/api';
