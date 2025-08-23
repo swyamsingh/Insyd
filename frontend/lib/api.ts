@@ -38,11 +38,15 @@ export async function apiFetch(path: string, opts: RequestInit = {}) {
     cache: 'no-store'
   });
   if (!res.ok) {
+    const ct = res.headers.get('content-type') || '';
     let message = `HTTP ${res.status}`;
-    try {
-      const text = await res.text();
-      message = `${message}: ${text}`;
-    } catch {}
+    // Only include body when it's likely readable text/JSON; avoid dumping HTML error pages
+    if (/json|text\/plain/i.test(ct)) {
+      try {
+        const text = await res.text();
+        message = `${message}: ${text}`;
+      } catch {}
+    }
     throw new Error(message);
   }
   return res.json();
