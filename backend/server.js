@@ -84,6 +84,8 @@ function createApp() {
     next();
   });
 
+  const isUuid = (s) => typeof s === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(s);
+
   function apiRegister(method, path, handlers) {
     const h = Array.isArray(handlers) ? handlers : [handlers];
     app[method](path, ...h);
@@ -124,7 +126,8 @@ function createApp() {
   // list notifications (cursor pagination)
   apiRegister('get', '/v1/notifications', async (req, res) => {
     try {
-      if (!req.userId) return res.status(401).json({ error: 'unauthorized' });
+  if (!req.userId) return res.status(401).json({ error: 'unauthorized' });
+  if (!isUuid(req.userId)) return res.status(400).json({ error: 'invalid_user_id' });
       const limit = Math.min(parseInt(req.query.limit) || 20, 100);
   const cursor = req.query.cursor || null; // format: created_at_iso|id_uuid
       let where = 'user_id = $1';
@@ -187,7 +190,8 @@ function createApp() {
   // mark one as read (user-owned)
   apiRegister('post', '/v1/notifications/:id/read', async (req, res) => {
     try {
-      if (!req.userId) return res.status(401).json({ error: 'unauthorized' });
+  if (!req.userId) return res.status(401).json({ error: 'unauthorized' });
+  if (!isUuid(req.userId)) return res.status(400).json({ error: 'invalid_user_id' });
       const { id } = req.params;
       const { rowCount, rows } = await db.write(
         'UPDATE notifications SET read_at = NOW() WHERE id = $1 AND user_id = $2 AND read_at IS NULL RETURNING *',
@@ -204,7 +208,8 @@ function createApp() {
   // mark all read
   apiRegister('post', '/v1/notifications/read_all', async (req, res) => {
     try {
-      if (!req.userId) return res.status(401).json({ error: 'unauthorized' });
+  if (!req.userId) return res.status(401).json({ error: 'unauthorized' });
+  if (!isUuid(req.userId)) return res.status(400).json({ error: 'invalid_user_id' });
       const { rowCount } = await db.write(
         'UPDATE notifications SET read_at = NOW() WHERE user_id = $1 AND read_at IS NULL',
         [req.userId]

@@ -37,6 +37,13 @@ export async function apiFetch(path: string, opts: RequestInit = {}) {
     },
     cache: 'no-store'
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    let message = `HTTP ${res.status}`;
+    try {
+      const text = await res.text();
+      message = `${message}: ${text}`;
+    } catch {}
+    throw new Error(message);
+  }
   return res.json();
 }
