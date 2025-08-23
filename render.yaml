@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: insyd-backend
+    env: node
+    plan: free
+    region: oregon
+    rootDir: backend
+    buildCommand: npm ci
+    startCommand: node server.js
+    healthCheckPath: /health
+    autoDeploy: true
+    pullRequestPreviewsEnabled: false
+    envVars:
+      - key: DATABASE_URL
+        sync: false # set in Render dashboard to your Neon/Render Postgres URL
+      - key: LOG_LEVEL
+        value: info
+      - key: CORS_ORIGIN
+        value: https://your-vercel-app.vercel.app
+      - key: NODE_VERSION
+        value: "20"
