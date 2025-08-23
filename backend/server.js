@@ -57,6 +57,28 @@ async function ensureSchema() {
   await db.write(`CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON notifications (user_id, created_at DESC, id DESC);`);
   await db.write(`CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications (user_id) WHERE read_at IS NULL;`);
   await db.write(`CREATE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications (dedupe_key) WHERE dedupe_key IS NOT NULL;`);
+
+  // Social graph: follows (follower -> followee)
+  await db.write(
+    `CREATE TABLE IF NOT EXISTS follows (
+      follower_id uuid NOT NULL,
+      followee_id uuid NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (follower_id, followee_id)
+    );`
+  );
+  await db.write(`CREATE INDEX IF NOT EXISTS idx_follows_followee ON follows (followee_id);`);
+
+  // Minimal content table for demo events
+  await db.write(
+    `CREATE TABLE IF NOT EXISTS content (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      author_id uuid NOT NULL,
+      title text NOT NULL CHECK (char_length(title) <= 200),
+      created_at timestamptz NOT NULL DEFAULT now()
+    );`
+  );
+  await db.write(`CREATE INDEX IF NOT EXISTS idx_content_author ON content (author_id, created_at DESC);`);
 }
 
 // --- api: [TOOLS] api.register ---
@@ -124,6 +146,21 @@ function createApp() {
     tenant_id: z.string().uuid().optional()
   });
 
+  // --- Social schemas ---
+  const followSchema = z.object({
+    follower_id: z.string().uuid(),
+    followee_id: z.string().uuid()
+  }).refine(v => v.follower_id !== v.followee_id, { message: 'cannot_follow_self' });
+
+  const contentSchema = z.object({
+    author_id: z.string().uuid(),
+    title: z.string().min(1).max(200)
+  });
+
+  const likeSchema = z.object({
+    actor_id: z.string().uuid()
+  });
+
   // list notifications (cursor pagination)
   apiRegister('get', '/v1/notifications', async (req, res) => {
     try {
@@ -181,6 +218,118 @@ function createApp() {
         parsed.tenant_id || null
       ]);
       res.status(201).json(rows[0]);
+    } catch (e) {
+      req.log?.error?.(e) || logger.error(e);
+      const status = e.name === 'ZodError' ? 400 : 500;
+      res.status(status).json({ error: e.message || 'internal_error' });
+    }
+  });
+
+  // --- Social: follow ---
+  apiRegister('post', '/v1/social/follow', async (req, res) => {
+    try {
+      const parsed = followSchema.parse(req.body || {});
+      // Insert follow relation idempotently
+      await db.write(
+        `INSERT INTO follows (follower_id, followee_id)
+         VALUES ($1, $2)
+         ON CONFLICT (follower_id, followee_id) DO NOTHING`,
+        [parsed.follower_id, parsed.followee_id]
+      );
+      // Notify followee about new follower (idempotent via dedupe_key)
+      const dedupe = `follow:${parsed.follower_id}->${parsed.followee_id}`;
+      await db.write(
+        `INSERT INTO notifications (user_id, title, body, type, data, channel, priority, dedupe_key)
+         VALUES ($1, $2, $3, $4, $5::jsonb, 'in_app', 3, $6)
+         ON CONFLICT (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO UPDATE
+         SET title = EXCLUDED.title, body = EXCLUDED.body, data = EXCLUDED.data`,
+        [
+          parsed.followee_id,
+          'New follower',
+          `User ${parsed.follower_id} followed you`,
+          'system',
+          JSON.stringify({ event: 'follow', follower_id: parsed.follower_id }),
+          dedupe
+        ]
+      );
+      res.status(201).json({ ok: true });
+    } catch (e) {
+      req.log?.error?.(e) || logger.error(e);
+      const status = e.name === 'ZodError' ? 400 : 500;
+      res.status(status).json({ error: e.message || 'internal_error' });
+    }
+  });
+
+  // --- Social: create content and fan-out to followers ---
+  apiRegister('post', '/v1/content', async (req, res) => {
+    try {
+      const parsed = contentSchema.parse(req.body || {});
+      const { rows: contentRows } = await db.write(
+        `INSERT INTO content (author_id, title)
+         VALUES ($1, $2)
+         RETURNING id, author_id, title, created_at`,
+        [parsed.author_id, parsed.title]
+      );
+      const content = contentRows[0];
+      // Fan-out notifications to followers of author
+      await db.write(
+        `INSERT INTO notifications (user_id, title, body, type, data, channel, priority, dedupe_key)
+         SELECT f.follower_id,
+                'New post from ' || $1::text,
+                $2::text,
+                'system',
+                jsonb_build_object('event','new_post','author_id',$1,'content_id',$3),
+                'in_app',
+                3,
+                'new_post:' || $1::text || ':' || $3::text
+         FROM follows f
+         WHERE f.followee_id = $1
+         ON CONFLICT (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,
+        [content.author_id, content.title, content.id]
+      );
+      res.status(201).json(content);
+    } catch (e) {
+      req.log?.error?.(e) || logger.error(e);
+      const status = e.name === 'ZodError' ? 400 : 500;
+      res.status(status).json({ error: e.message || 'internal_error' });
+    }
+  });
+
+  // --- Social: like content (classify relationship and notify author) ---
+  apiRegister('post', '/v1/content/:id/like', async (req, res) => {
+    try {
+      const contentId = req.params.id;
+      const parsed = likeSchema.parse(req.body || {});
+      // Fetch content
+      const { rows: crows } = await db.read('SELECT id, author_id, title FROM content WHERE id = $1', [contentId]);
+      if (crows.length === 0) return res.status(404).json({ error: 'content_not_found' });
+      const content = crows[0];
+      if (content.author_id === parsed.actor_id) return res.status(400).json({ error: 'cannot_like_own_content' });
+      // Relationship classification
+      const { rows: rel } = await db.read(
+        `SELECT
+           EXISTS (SELECT 1 FROM follows WHERE follower_id = $1 AND followee_id = $2) AS actor_follows_author,
+           EXISTS (SELECT 1 FROM follows WHERE follower_id = $2 AND followee_id = $1) AS author_follows_actor`,
+        [parsed.actor_id, content.author_id]
+      );
+      const r = rel[0];
+      let relationship = 'organic';
+      if (r.actor_follows_author) relationship = 'following'; // actor is following the author
+      else if (r.author_follows_actor) relationship = 'follower'; // author follows the actor
+      const dedupe = `like:${content.id}:${parsed.actor_id}`;
+      await db.write(
+        `INSERT INTO notifications (user_id, title, body, type, data, channel, priority, dedupe_key)
+         VALUES ($1, $2, $3, 'system', $4::jsonb, 'in_app', 3, $5)
+         ON CONFLICT (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,
+        [
+          content.author_id,
+          'New like on your post',
+          `User ${parsed.actor_id} liked "${content.title}"`,
+          JSON.stringify({ event: 'like', actor_id: parsed.actor_id, content_id: content.id, relationship }),
+          dedupe
+        ]
+      );
+      res.status(201).json({ ok: true, relationship });
     } catch (e) {
       req.log?.error?.(e) || logger.error(e);
       const status = e.name === 'ZodError' ? 400 : 500;
