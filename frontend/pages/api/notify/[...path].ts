@@ -10,16 +10,28 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const path = Array.isArray(req.query.path) ? '/' + req.query.path.join('/') : '/';
     const url = new URL(BACKEND_URL + path + (req.url?.includes('?') ? '?' + req.url?.split('?')[1] : ''));
 
+    // Build a clean headers set. Avoid forwarding hop-by-hop headers or mismatched content-length.
     const headers: Record<string, string> = {};
-    for (const [k, v] of Object.entries(req.headers)) {
-      if (typeof v === 'string') headers[k] = v;
+    const method = req.method || 'GET';
+    const lower = (s: string) => s.toLowerCase();
+    const raw = req.headers as Record<string, string | string[] | undefined>;
+    const keepList = new Set(['authorization', 'x-user-id', 'accept', 'content-type']);
+    for (const [k, v] of Object.entries(raw)) {
+      const lk = lower(k);
+      if (!keepList.has(lk)) continue;
+      if (typeof v === 'string') headers[lk] = v;
     }
-    // ensure JSON content-type by default for POST/PUT/PATCH
-    if (!headers['content-type']) headers['content-type'] = 'application/json';
-    delete headers['host'];
+    if (method !== 'GET' && method !== 'HEAD') {
+      if (!headers['content-type']) headers['content-type'] = 'application/json';
+      if (!headers['accept']) headers['accept'] = 'application/json';
+    } else {
+      // For GET/HEAD it's fine if content-type is absent; prefer JSON responses.
+      if (!headers['accept']) headers['accept'] = 'application/json';
+      delete headers['content-type'];
+    }
 
     const init: RequestInit = {
-      method: req.method,
+      method,
       headers,
     };
     if (req.method && !['GET', 'HEAD'].includes(req.method)) {
